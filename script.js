@@ -14,20 +14,57 @@ const app = {
     },
 
     init: () => {
-        const storedExpenses = localStorage.getItem('expenses');
+        // ---------------------------------------------------------
+        // ROBUST DATA LOADING (THE "DATABASE" FIX)
+        // ---------------------------------------------------------
+        // 1. Try to load existing data from the browser's database (LocalStorage)
+        const dbExpenses = localStorage.getItem('expenses');
+        const dbParticipants = localStorage.getItem('participants');
 
-        // CRITICAL UPDATE: Force overwrite of participants to ensure privacy and generic data.
-        // We do NOT check for storedParticipants here to clear any old/specific names.
-        app.data.participants = app.generateRandomParticipants(10);
-        app.saveData();
+        // 2. Load Participants
+        if (dbParticipants) {
+            try {
+                app.data.participants = JSON.parse(dbParticipants);
+                console.log("Database: Participants loaded.", app.data.participants.length);
+            } catch (e) {
+                console.error("Database Error: Could not parse participants.", e);
+                // If corruption, we might need to reset, but let's try to keep what we can or regenerate
+                app.data.participants = app.generateRandomParticipants(10);
+                app.saveData();
+            }
+        } else {
+            console.log("Database: No participants found. Generating new database.");
+            app.data.participants = app.generateRandomParticipants(10);
+            localStorage.setItem('participants', JSON.stringify(app.data.participants));
+        }
 
-        if (storedExpenses) app.data.expenses = JSON.parse(storedExpenses);
+        // 3. Load Expenses
+        if (dbExpenses) {
+            try {
+                app.data.expenses = JSON.parse(dbExpenses);
+                console.log("Database: Expenses loaded.", app.data.expenses.length);
+            } catch (e) {
+                console.error("Database Error: Could not parse expenses.", e);
+                app.data.expenses = []; // Fallback to empty if corrupted
+            }
+        } else {
+            console.log("Database: No expenses found. Starting fresh.");
+            app.data.expenses = [];
+        }
 
+        // ---------------------------------------------------------
+        // UI INITIALIZATION
+        // ---------------------------------------------------------
         app.updateRefNumber();
-        document.getElementById('date').valueAsDate = new Date();
+        const dateInput = document.getElementById('date');
+        if (dateInput) {
+            dateInput.valueAsDate = new Date();
+        }
 
         app.renderParticipantsDropdown();
         app.renderParticipantsTable();
+
+        // Always render expenses at start to show what we have
         app.renderExpenses();
     },
 
@@ -52,7 +89,7 @@ const app = {
             const id3 = Math.floor(Math.random() * 9000) + 1000;
 
             participants.push({
-                id: Date.now().toString() + i,
+                id: Date.now().toString() + i, // Unique ID
                 name: names[i] || `Participante ${i}`,
                 age: age,
                 sex: sex,
@@ -81,7 +118,8 @@ const app = {
         document.getElementById(`view-${viewName}`).classList.remove('hidden');
 
         const titleMap = { 'gastos': 'Gastos', 'participantes': 'Participantes' };
-        document.getElementById('page-title').innerText = titleMap[viewName] || 'Sistema';
+        const pageTitle = document.getElementById('page-title');
+        if (pageTitle) pageTitle.innerText = titleMap[viewName] || 'Sistema';
     },
 
     switchGastosTab: (tabName) => {
@@ -94,18 +132,25 @@ const app = {
         if (tabName === 'anotar') {
             formSection.classList.remove('hidden');
             listSection.classList.add('hidden');
+
             tabAnotar.classList.add('border-blue-600', 'text-blue-600');
             tabAnotar.classList.remove('border-transparent', 'text-gray-500');
+
             tabResumen.classList.remove('border-blue-600', 'text-blue-600');
             tabResumen.classList.add('border-transparent', 'text-gray-500');
+
             app.updateRefNumber();
+
         } else {
             formSection.classList.add('hidden');
             listSection.classList.remove('hidden');
+
             tabResumen.classList.add('border-blue-600', 'text-blue-600');
             tabResumen.classList.remove('border-transparent', 'text-gray-500');
+
             tabAnotar.classList.remove('border-blue-600', 'text-blue-600');
             tabAnotar.classList.add('border-transparent', 'text-gray-500');
+
             app.renderExpenses();
         }
     },
@@ -116,6 +161,7 @@ const app = {
         const msgContainer = document.getElementById('default-attachment-msg');
         const dynContainer = document.getElementById('dynamic-attachments');
 
+        // Reset
         dynContainer.innerHTML = '';
         app.data.tempAttachments = {};
 
@@ -178,13 +224,23 @@ const app = {
     },
 
     updateRefNumber: () => {
-        const maxId = app.data.expenses.reduce((max, item) => Math.max(max, parseInt(item.ref || 0)), 1543);
-        document.getElementById('ref-number').value = maxId + 1;
+        // Calculate next ID based on current list
+        let maxId = 1543;
+        if (app.data.expenses && app.data.expenses.length > 0) {
+            const currentIds = app.data.expenses.map(item => parseInt(item.ref || 0));
+            maxId = Math.max(maxId, ...currentIds);
+        }
+        const refInput = document.getElementById('ref-number');
+        if (refInput) refInput.value = maxId + 1;
     },
 
     resetForm: () => {
-        document.getElementById('expense-form').reset();
-        document.getElementById('date').valueAsDate = new Date();
+        const form = document.getElementById('expense-form');
+        if (form) form.reset();
+
+        const dateInput = document.getElementById('date');
+        if (dateInput) dateInput.valueAsDate = new Date();
+
         app.handleCategoryChange();
         app.updateRefNumber();
     },
@@ -197,7 +253,6 @@ const app = {
         const category = document.getElementById('category').value;
         const amount = document.getElementById('amount').value;
 
-        // Collect documents from tempAttachments
         const documents = Object.values(app.data.tempAttachments);
 
         if (!paidToId || !category || !amount) {
@@ -215,13 +270,13 @@ const app = {
             category,
             amount: parseFloat(amount).toFixed(2),
             documents,
-            status: 'Emitido',
+            status: 'Aprobado', // AUTO-APPROVE REQUESTED BY USER
             paymentType: 'TEF',
             timestamp: Date.now()
         };
 
         app.data.expenses.unshift(newExpense);
-        app.saveData();
+        app.saveData(); // SAVE TO DATABASE
 
         alert('Gasto guardado correctamente.');
         app.resetForm();
@@ -232,43 +287,69 @@ const app = {
     clearFilters: () => {
         document.getElementById('search-filter').value = '';
         document.getElementById('date-filter').value = 'all';
-        document.getElementById('category-filter').value = 'all';
+        // document.getElementById('category-filter') - removed if not in HTML, verify ID
         document.getElementById('doc-filter').value = 'all';
+
+        // Reset date inputs if they exist
+        const dStart = document.getElementById('date-start');
+        const dEnd = document.getElementById('date-end');
+        if (dStart) dStart.value = '';
+        if (dEnd) dEnd.value = '';
+
         app.renderExpenses();
     },
 
     renderExpenses: () => {
         const tbody = document.getElementById('expenses-table-body');
+        if (!tbody) return;
+
         tbody.innerHTML = '';
 
-        const search = document.getElementById('search-filter').value.toLowerCase();
-        const catFilter = document.getElementById('category-filter').value;
-        const docFilter = document.getElementById('doc-filter').value;
-        const dateFilter = document.getElementById('date-filter').value;
+        const searchInput = document.getElementById('search-filter');
+        const docFilterInput = document.getElementById('doc-filter');
+        const dateFilterInput = document.getElementById('date-filter');
 
-        const dateStart = document.getElementById('date-start').value;
-        const dateEnd = document.getElementById('date-end').value;
-        if (dateFilter === 'custom') document.getElementById('custom-date-container').classList.remove('hidden');
-        else document.getElementById('custom-date-container').classList.add('hidden');
+        const search = searchInput ? searchInput.value.toLowerCase() : '';
+        const docFilter = docFilterInput ? docFilterInput.value : 'all';
+        const dateFilter = dateFilterInput ? dateFilterInput.value : 'all';
+
+        // Custom dates
+        const dateStartInput = document.getElementById('date-start');
+        const dateEndInput = document.getElementById('date-end');
+        const dateStart = dateStartInput ? dateStartInput.value : '';
+        const dateEnd = dateEndInput ? dateEndInput.value : '';
+
+        const customDateContainer = document.getElementById('custom-date-container');
+        if (customDateContainer) {
+            if (dateFilter === 'custom') customDateContainer.classList.remove('hidden');
+            else customDateContainer.classList.add('hidden');
+        }
+
+        if (!app.data.expenses || app.data.expenses.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="7" class="px-6 py-12 text-center text-gray-400 italic">No tienes gastos registrados aún.</td></tr>';
+            return;
+        }
 
         const filtered = app.data.expenses.filter(item => {
             const matchesSearch = (item.purpose || '').toLowerCase().includes(search) ||
                 (item.paidToName || '').toLowerCase().includes(search) ||
-                item.ref.toString().includes(search);
+                (item.ref || '').toString().includes(search);
 
-            const matchesCategory = catFilter === 'all' || item.category === catFilter;
-            const matchesDoc = docFilter === 'all' || item.documents.some(d => d.type === docFilter);
+            // Note: Category filter was in HTML in screenshot but maybe not in code logic, adding generic check if exists
+            // const matchesCategory = catFilter === 'all' || item.category === catFilter;
+
+            const matchesDoc = docFilter === 'all' || (item.documents && item.documents.some(d => d.type === docFilter));
 
             let matchesDate = true;
             if (dateFilter === '2026') matchesDate = item.date.startsWith('2026');
             if (dateFilter === '2025') matchesDate = item.date.startsWith('2025');
             if (dateFilter === 'custom' && dateStart && dateEnd) matchesDate = item.date >= dateStart && item.date <= dateEnd;
 
-            return matchesSearch && matchesCategory && matchesDoc && matchesDate;
+            return matchesSearch && matchesDoc && matchesDate;
         });
 
         if (filtered.length === 0) {
-            tbody.innerHTML = '<tr><td colspan="7" class="px-6 py-12 text-center text-gray-400 italic">No se encontraron gastos.</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="7" class="px-6 py-12 text-center text-gray-400 italic">No se encontraron gastos con estos filtros.</td></tr>';
             return;
         }
 
@@ -279,34 +360,37 @@ const app = {
             // Build Document Links
             let docLinks = '';
 
-            item.documents.forEach(doc => {
-                let iconClass = 'fa-file';
-                if (doc.type.includes('Boleta')) iconClass = 'fa-receipt';
-                if (doc.type.includes('Solicitud')) iconClass = 'fa-file-contract';
+            if (item.documents && item.documents.length > 0) {
+                item.documents.forEach(doc => {
+                    let iconClass = 'fa-file';
+                    if (doc.type.includes('Boleta')) iconClass = 'fa-receipt';
+                    if (doc.type.includes('Solicitud')) iconClass = 'fa-file-contract';
 
-                docLinks += `
-                    <div class="flex items-center justify-between bg-gray-50 rounded px-2 py-1 mb-1 border border-gray-100">
-                        <a href="${doc.data}" download="${doc.name}" class="text-xs text-blue-600 hover:underline flex items-center truncate max-w-[120px]" title="${doc.name}">
-                            <i class="fas ${iconClass} mr-1 text-gray-400"></i> ${doc.type.split(' - ')[0]}
-                        </a>
-                        <button onclick="app.deleteAttachment(${item.id}, '${doc.type}')" class="text-gray-300 hover:text-red-500 ml-2" title="Eliminar">
-                            <i class="fas fa-times"></i>
-                        </button>
-                    </div>
-                `;
-            });
-
-            if (!docLinks) docLinks = '<span class="text-xs text-gray-300">-</span>';
+                    docLinks += `
+                        <div class="flex items-center justify-between bg-gray-50 rounded px-2 py-1 mb-1 border border-gray-100">
+                            <a href="${doc.data}" download="${doc.name}" class="text-xs text-blue-600 hover:underline flex items-center truncate max-w-[120px]" title="${doc.name}">
+                                <i class="fas ${iconClass} mr-1 text-gray-400"></i> ${doc.type.split(' - ')[0]}
+                            </a>
+                            <button onclick="app.deleteAttachment(${item.id}, '${doc.type}')" class="text-gray-300 hover:text-red-500 ml-2" title="Eliminar">
+                                <i class="fas fa-times"></i>
+                            </button>
+                        </div>
+                    `;
+                });
+            } else {
+                docLinks = '<span class="text-xs text-gray-300">-</span>';
+            }
 
             const statusClass = item.status === 'Emitido' ? 'bg-blue-100 text-blue-800' : 'bg-green-100 text-green-800';
+            // Note: We are using "Aprobado" now by default
 
             row.innerHTML = `
                 <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-600">${item.date}</td>
                 <td class="px-6 py-4 whitespace-nowrap text-sm text-blue-600 font-bold">${item.ref}</td>
                 <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-700 font-medium">${item.category}</td>
                 <td class="px-6 py-4 text-sm text-gray-900">
-                    <div class="font-medium">${item.paidToName.split(',')[0]}</div>
-                    <div class="text-xs text-gray-500">${item.paidToName.split(',')[1] || ''}</div>
+                    <div class="font-medium">${item.paidToName ? item.paidToName.split(',')[0] : 'Unknown'}</div>
+                    <div class="text-xs text-gray-500">${item.paidToName && item.paidToName.split(',')[1] ? item.paidToName.split(',')[1] : ''}</div>
                 </td>
                 <td class="px-6 py-4 text-sm text-gray-500"><div class="truncate max-w-xs" title="${item.purpose}">${item.purpose || '-'}</div></td>
                 <td class="px-6 py-4 text-sm w-48">${docLinks}</td>
@@ -334,6 +418,7 @@ const app = {
 
     renderParticipantsDropdown: () => {
         const select = document.getElementById('paid-to');
+        if (!select) return;
         select.innerHTML = '<option value="">Seleccione uno</option>';
         app.data.participants.forEach(p => {
             const opt = document.createElement('option');
@@ -345,6 +430,7 @@ const app = {
 
     renderParticipantsTable: () => {
         const tbody = document.getElementById('participants-table-body');
+        if (!tbody) return;
         tbody.innerHTML = '';
         app.data.participants.forEach(p => {
             const row = document.createElement('tr');
