@@ -10,7 +10,8 @@ const app = {
         expenses: [],
         participants: [],
         tempAttachments: {},
-        maxRefIds: 1544
+        maxRefIds: 1544,
+        currentExpenseId: null
     },
 
     init: () => {
@@ -66,6 +67,28 @@ const app = {
 
         // Always render expenses at start to show what we have
         app.renderExpenses();
+
+        // ---------------------------------------------------------
+        // BROWSER HISTORY SETUP
+        // ---------------------------------------------------------
+        window.addEventListener('popstate', (event) => {
+            if (event.state) {
+                const { view, tab, expenseId } = event.state;
+                if (expenseId) {
+                    app.showExpenseDetail(expenseId, false);
+                } else if (tab) {
+                    app.switchGastosTab(tab, false);
+                } else if (view) {
+                    app.navigate(view, false);
+                }
+            } else {
+                // Default state
+                app.navigate('gastos', false);
+            }
+        });
+
+        // Initial state
+        history.replaceState({ view: 'gastos', tab: 'anotar' }, '', '');
     },
 
     /** HELPER: GENERATE RANDOM DATA */
@@ -111,7 +134,7 @@ const app = {
         localStorage.setItem('participants', JSON.stringify(app.data.participants));
     },
 
-    navigate: (viewName) => {
+    navigate: (viewName, push = true) => {
         app.data.currentView = viewName;
         document.getElementById('view-gastos').classList.add('hidden');
         document.getElementById('view-participantes').classList.add('hidden');
@@ -123,14 +146,21 @@ const app = {
         const titleMap = { 'gastos': 'Gastos', 'participantes': 'Participantes' };
         const pageTitle = document.getElementById('page-title');
         if (pageTitle) pageTitle.innerText = titleMap[viewName] || 'Sistema';
+
+        if (push) {
+            history.pushState({ view: viewName }, '', '');
+        }
     },
 
-    switchGastosTab: (tabName) => {
+    switchGastosTab: (tabName, push = true) => {
         app.data.currentGastosTab = tabName;
         const formSection = document.getElementById('gastos-form-section');
         const listSection = document.getElementById('gastos-list-section');
         const tabAnotar = document.getElementById('tab-anotar');
         const tabResumen = document.getElementById('tab-resumen');
+
+        // Reset document review status when switching away from detail
+        app.resetReviewStatus();
 
         // Ensure Detail is hidden when switching tabs
         const detailView = document.getElementById('view-expense-detail');
@@ -163,14 +193,22 @@ const app = {
 
             app.renderExpenses();
         }
+
+        if (push) {
+            history.pushState({ view: 'gastos', tab: tabName }, '', '');
+        }
     },
 
     // ... (rest of code) ...
 
     /** LOGIC: EXPENSE DETAIL (FULL PAGE) */
-    showExpenseDetail: (id) => {
+    showExpenseDetail: (id, push = true) => {
         const item = app.data.expenses.find(e => e.id === id);
         if (!item) return;
+
+        // Reset previous status if any
+        app.resetReviewStatus();
+        app.data.currentExpenseId = id;
 
         // VISIBILITY: Hide List, Show Detail
         document.getElementById('view-gastos').classList.add('hidden');
@@ -179,6 +217,10 @@ const app = {
 
         // Scroll to top
         window.scrollTo(0, 0);
+
+        if (push) {
+            history.pushState({ view: 'gastos', tab: 'resumen', expenseId: id }, '', '');
+        }
 
         const setVal = (id, val) => { const el = document.getElementById(id); if (el) el.innerText = val; };
         const setHTML = (id, val) => { const el = document.getElementById(id); if (el) el.innerHTML = val; };
@@ -286,6 +328,9 @@ const app = {
     },
 
     closeExpenseDetail: () => {
+        // Reset "reviewed" status before closing
+        app.resetReviewStatus();
+
         // HIDE Detail, SHOW Gastos List
         const detailView = document.getElementById('view-expense-detail');
         if (detailView) detailView.classList.add('hidden');
@@ -293,13 +338,30 @@ const app = {
         document.getElementById('view-gastos').classList.remove('hidden');
 
         // Ensure "Resumen" tab is active visually (it should be already but just in case)
-        app.switchGastosTab('resumen');
+        app.switchGastosTab('resumen', false);
 
         const form = document.getElementById('detail-attachment-form');
         if (form) form.classList.add('hidden');
 
         // Restore scroll
         window.scrollTo(0, 0);
+
+        // Go back in history if possible (to maintain back button consistency)
+        // If the user clicked "Volver", we want them to feel like they pressed the back button
+        // However, we only do this if push was true previously. 
+        // For simplicity, we just navigate to the list state.
+        history.pushState({ view: 'gastos', tab: 'resumen' }, '', '');
+    },
+
+    resetReviewStatus: () => {
+        if (app.data.currentExpenseId) {
+            const expense = app.data.expenses.find(e => e.id === app.data.currentExpenseId);
+            if (expense && expense.documents) {
+                expense.documents.forEach(doc => doc.reviewed = false);
+                app.saveData();
+            }
+            app.data.currentExpenseId = null;
+        }
     },
 
     toggleDetailAttachmentForm: () => {
