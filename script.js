@@ -280,7 +280,7 @@ const app = {
 
         alert('Gasto guardado correctamente.');
         app.resetForm();
-        app.switchGastosTab('resumen');
+        // Stay on form
     },
 
     /** LOGIC: RESUMEN DE GASTOS */
